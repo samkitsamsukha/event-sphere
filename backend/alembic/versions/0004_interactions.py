@@ -6,6 +6,7 @@ Revises: 0003_event_discovery_fields
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 revision = "0004_interactions"
 down_revision = "0003_event_discovery_fields"
@@ -18,7 +19,7 @@ def upgrade() -> None:
         "VIEW", "CLICK", "SEARCH", "LIKE", "SAVE", "REGISTER", name="interaction_type"
     )
     interaction_type.create(op.get_bind(), checkfirst=True)
-    interaction_type_column = sa.Enum(
+    interaction_type_column = postgresql.ENUM(
         "VIEW", "CLICK", "SEARCH", "LIKE", "SAVE", "REGISTER",
         name="interaction_type", create_type=False
     )

@@ -26,9 +26,11 @@ app = FastAPI(title="EventSphere API", version="0.1.0")
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
+is_development = settings.environment.lower() in {"development", "dev", "test"}
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_origin_regex=r"^https?://(?:localhost|127\.0\.0\.1)(?::\d+)?$" if is_development else None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

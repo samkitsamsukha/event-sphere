@@ -117,7 +117,11 @@ source .venv/bin/activate
 Backend requires `DATABASE_URL` and a JWT secret with at least 32 characters.
 `CORS_ORIGINS` is an explicit comma-separated allowlist; wildcard origins are
 rejected. Copy [`backend/.env.example`](./.env.example) for local defaults and
-never commit `.env`.
+never commit `.env`. The backend always reads its own `.env`, regardless of the
+directory used to launch Uvicorn; process environment variables take precedence.
+In development, CORS additionally allows HTTP(S) origins on `localhost` and
+`127.0.0.1` with any port, so Vite's fallback ports work. Production uses only
+the configured `CORS_ORIGINS`.
 
 Frontend uses `VITE_API_URL`, documented in `frontend/.env.example`.
 
