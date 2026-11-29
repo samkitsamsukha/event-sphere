@@ -25,7 +25,9 @@ npm run lint
 npm run build
 ```
 
-Saved events are stored in the current browser's local storage and can be
-removed there. Registering interest records a backend interaction and adds the
-event to the local interested-events list; the API does not currently support
-cancelling that interaction.
+Saved events and registrations are stored per user by the backend. The frontend
+loads them from `/api/users/me/saved-events` and `/api/users/me/registrations`,
+and updates membership through those authenticated endpoints. Switching
+accounts clears the in-memory collections and fetches the new user's state.
+Existing browser-only saved and interested IDs are intentionally not imported:
+they cannot be reliably associated with an account.

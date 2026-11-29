@@ -8,6 +8,7 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
+from app.api.event_state import router as event_state_router
 from app.api.events import router as events_router
 from app.api.interactions import router as interactions_router
 from app.api.recommendations import router as recommendations_router
@@ -39,6 +40,7 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api")
 app.include_router(users_router, prefix="/api")
 app.include_router(events_router, prefix="/api")
+app.include_router(event_state_router, prefix="/api")
 app.include_router(interactions_router, prefix="/api")
 app.include_router(recommendations_router, prefix="/api")
 

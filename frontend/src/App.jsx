@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, clearToken, getToken, setToken } from './api'
 import { getEventTimeError, toApiDateTime, toLocalDateTimeInput } from './eventUtils'
@@ -11,9 +11,6 @@ const getErrorMessage = (error, fallback) => {
   if (Array.isArray(detail)) return detail.map((item) => item.msg).filter(Boolean).join('. ') || fallback
   return error?.message || fallback
 }
-const readEventIds = (key) => JSON.parse(localStorage.getItem(key) || '[]')
-const writeEventIds = (key, ids) => localStorage.setItem(key, JSON.stringify([...new Set(ids)]))
-
 async function recordInteraction(eventId, interactionType) {
   try {
     await api.post('/interactions', { event_id: eventId, interaction_type: interactionType })
@@ -57,11 +54,87 @@ function AuthProvider({ children }) {
   }
   const logout = () => { clearToken(); setUser(null); setAuthError('') }
   const updateUser = (updatedUser) => setUser(updatedUser)
-  return <AuthContext.Provider value={{ user, loading, authError, login, register, logout, updateUser }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, loading, authError, login, register, logout, updateUser }}><EventCollectionProvider key={user?.id ?? 'anonymous'} user={user}>{children}</EventCollectionProvider></AuthContext.Provider>
 }
 
 const AuthContext = createContext(null)
 const useAuth = () => useContext(AuthContext)
+const EventCollectionContext = createContext(null)
+const useEventCollections = () => useContext(EventCollectionContext)
+
+function EventCollectionProvider({ user, children }) {
+  const userId = user?.id
+  const [collections, setCollections] = useState({
+    saved: [],
+    registered: [],
+    loading: Boolean(userId),
+    error: '',
+  })
+  const requestId = useRef(0)
+
+  const refreshCollections = useCallback(async () => {
+    if (!userId) {
+      setCollections({ saved: [], registered: [], loading: false, error: '' })
+      return
+    }
+    const activeRequest = ++requestId.current
+    setCollections((current) => ({ ...current, loading: true, error: '' }))
+    try {
+      const [savedResponse, registrationsResponse] = await Promise.all([
+        api.get('/users/me/saved-events'),
+        api.get('/users/me/registrations'),
+      ])
+      if (activeRequest === requestId.current) {
+        setCollections({
+          saved: savedResponse.data,
+          registered: registrationsResponse.data,
+          loading: false,
+          error: '',
+        })
+      }
+    } catch (error) {
+      if (activeRequest === requestId.current) {
+        setCollections((current) => ({
+          ...current,
+          loading: false,
+          error: getErrorMessage(error, 'Unable to load your saved and interested events.'),
+        }))
+      }
+    }
+  }, [userId])
+
+  useEffect(() => { refreshCollections() }, [refreshCollections])
+
+  const updateMembership = useCallback(async (event, collection, active) => {
+    if (!userId) throw new Error('Log in to update your events.')
+    await api.request({
+      method: active ? 'put' : 'delete',
+      url: `/users/me/${collection}/${event.id}`,
+    })
+    setCollections((current) => {
+      const stateKey = collection === 'saved-events' ? 'saved' : 'registered'
+      const events = current[stateKey]
+      const updated = active
+        ? (events.some((item) => item.id === event.id) ? events : [...events, event])
+        : events.filter((item) => item.id !== event.id)
+      return { ...current, [stateKey]: updated }
+    })
+  }, [userId])
+
+  const savedEventIds = useMemo(() => new Set(collections.saved.map((event) => event.id)), [collections.saved])
+  const registeredEventIds = useMemo(() => new Set(collections.registered.map((event) => event.id)), [collections.registered])
+  return <EventCollectionContext.Provider value={{
+    savedEvents: collections.saved,
+    registeredEvents: collections.registered,
+    savedEventIds,
+    registeredEventIds,
+    collectionsLoading: collections.loading,
+    collectionsError: collections.error,
+    refreshCollections,
+    saveEvent: (event, saved) => updateMembership(event, 'saved-events', saved),
+    registerInterest: (event, registered) => updateMembership(event, 'registrations', registered),
+  }}>{children}</EventCollectionContext.Provider>
+}
 
 function Navbar() {
   const { user, logout } = useAuth()
@@ -80,56 +153,57 @@ function ProtectedRoute({ children, role }) {
   return children
 }
 
-function EventCard({ event, onChanged }) {
+function EventCard({ event }) {
   const { user } = useAuth()
+  const {
+    savedEventIds,
+    registeredEventIds,
+    collectionsLoading,
+    collectionsError,
+    saveEvent,
+    registerInterest,
+  } = useEventCollections()
   const navigate = useNavigate()
-  const [saved, setSaved] = useState(() => readEventIds('eventsphere_saved').includes(event.id))
-  const [registered, setRegistered] = useState(() => readEventIds('eventsphere_registered').includes(event.id))
+  const saved = savedEventIds.has(event.id)
+  const registered = registeredEventIds.has(event.id)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const toggleSave = async () => {
     if (!user) { navigate('/login'); return }
-    const ids = readEventIds('eventsphere_saved')
-    const nextSaved = !saved
-    try {
-      writeEventIds('eventsphere_saved', nextSaved ? [...ids, event.id] : ids.filter((id) => id !== event.id))
-    } catch (error) {
-      setMessage(getErrorMessage(error, 'Unable to update saved events.'))
-      return
-    }
-    setSaved(nextSaved)
-    setMessage(nextSaved ? 'Saved on this device.' : 'Removed from saved events.')
-    if (nextSaved) {
-      try { await recordInteraction(event.id, 'SAVE') } catch (error) { setMessage(`Saved on this device. ${getErrorMessage(error, 'Activity could not be synced.')}`) }
-    }
-    onChanged?.()
-  }
-  const register = async () => {
-    if (!user) { navigate('/login'); return }
-    if (registered) return
+    if (collectionsLoading || collectionsError) return
     setBusy(true)
     setMessage('')
     try {
-      await recordInteraction(event.id, 'REGISTER')
-      writeEventIds('eventsphere_registered', [...readEventIds('eventsphere_registered'), event.id])
-      setRegistered(true)
-      setMessage('Your interest has been recorded.')
+      await saveEvent(event, !saved)
+      setMessage(saved ? 'Removed from saved events.' : 'Saved to your account.')
+    } catch (error) {
+      setMessage(getErrorMessage(error, 'Unable to update saved events.'))
+    } finally { setBusy(false) }
+  }
+  const toggleRegistration = async () => {
+    if (!user) { navigate('/login'); return }
+    if (collectionsLoading || collectionsError) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await registerInterest(event, !registered)
+      setMessage(registered ? 'Interest cancelled.' : 'Your interest has been recorded.')
     } catch (error) {
       setMessage(getErrorMessage(error, 'Unable to record your interest.'))
     } finally { setBusy(false) }
   }
   return <article className="event-card">
-    <div className="card-top"><span className="eyebrow">{event.category || 'Community'}</span><button className={`save ${saved ? 'saved' : ''}`} aria-label={saved ? 'Remove from saved events' : 'Save event'} onClick={toggleSave}>{saved ? '♥' : '♡'}</button></div>
+    <div className="card-top"><span className="eyebrow">{event.category || 'Community'}</span><button className={`save ${saved ? 'saved' : ''}`} aria-label={saved ? 'Remove from saved events' : 'Save event'} aria-pressed={saved} disabled={busy || (user && (collectionsLoading || Boolean(collectionsError)))} onClick={toggleSave}>{saved ? '♥' : '♡'}</button></div>
     <Link to={`/events/${event.id}`} onClick={() => { if (user) recordInteraction(event.id, 'CLICK').catch((error) => setMessage(getErrorMessage(error, 'Unable to record this activity.'))) }}><h3>{event.title}</h3></Link>
     <p className="muted">{event.description}</p><p className="event-meta">◷ {formatDate(event.start_time)}</p><p className="event-meta">⌖ {event.location || 'Online'}</p>
-    <div className="card-footer"><span className="tag">{event.tags?.[0] || 'Event'}</span><button className="text-action" disabled={busy || registered} onClick={register}>{registered ? 'Interest recorded ✓' : 'Register interest →'}</button></div>
+    <div className="card-footer"><span className="tag">{event.tags?.[0] || 'Event'}</span><button className="text-action" disabled={busy || (user && (collectionsLoading || Boolean(collectionsError)))} onClick={toggleRegistration}>{registered ? 'Interested ✓ · Cancel' : 'Register interest →'}</button></div>
     {message && <p className="action-feedback" role="status">{message}</p>}
   </article>
 }
 
-function EventGrid({ events, empty = 'No events found.', onChanged }) {
+function EventGrid({ events, empty = 'No events found.' }) {
   if (!events.length) return <EmptyState>{empty}</EmptyState>
-  return <div className="event-grid">{events.map((event) => <EventCard key={event.id} event={event} onChanged={onChanged} />)}</div>
+  return <div className="event-grid">{events.map((event) => <EventCard key={event.id} event={event} />)}</div>
 }
 
 function SearchBar({ initial = '', onSearch }) {
@@ -143,6 +217,7 @@ function Filters({ params, setParams }) {
 
 function Explore() {
   const { user } = useAuth()
+  const { collectionsError, refreshCollections } = useEventCollections()
   const [params, setSearchParams] = useSearchParams()
   const [events, setEvents] = useState([])
   const [history, setHistory] = useState([])
@@ -243,47 +318,53 @@ function Explore() {
     const dateMatches = !startDate || new Date(event.start_time) >= new Date(startDate)
     return categoryMatches && locationMatches && dateMatches
   }) : events
-  return <Page><div className="discover-hero"><div><span className="eyebrow">DISCOVER WITH CONTEXT</span><h1>Find your next <em>great moment.</em></h1><p>Search with natural language. EventSphere learns from what you explore and gets smarter over time.</p></div><div className="discovery-orb"><strong>{history.length}</strong><span>searches<br />remembered</span></div></div><SearchBar key={keyword || 'empty'} initial={keyword || ''} onSearch={(value) => setParams({ keyword: value })} /><div className="discovery-chips"><span>Try</span>{popular.map((item) => <button key={item} onClick={() => setParams({ keyword: item })}>{item}</button>)}</div>{user && history.length > 0 && <aside className="history-strip"><div><span className="eyebrow">FROM YOUR SEARCH HISTORY</span>{history.slice(0, 4).map((item) => <button key={item.id} onClick={() => setParams({ keyword: item.query })}>{item.query}</button>)}</div></aside>}{user && historyError && <ErrorState message={historyError} />}<Filters params={params} setParams={setParams} />{loadingFirstPage ? <LoadingSpinner /> : <><div className="results-heading"><div><span className="eyebrow">{keyword ? (user ? 'SEMANTIC MATCHES' : 'MATCHING EVENTS') : 'EXPLORE ALL'}</span><h2>{keyword ? `Results for “${keyword}”` : 'Moments happening near you'}</h2></div><span className="event-count">{visibleEvents.length} events found</span></div>{state.error && !loading && <ErrorState message={state.error} />}<EventGrid events={visibleEvents} empty="No close matches yet. Try a broader topic or clear the filters." />{loading && <div className="load-more"><LoadingSpinner /></div>}{(hasMore || retryPage || retrySearch) && <div className="load-more"><button className="button ghost" disabled={loading} onClick={loadMore}>{retrySearch ? 'Retry search' : retryPage ? 'Retry loading events' : 'Load more events'}</button></div>}</>}</Page>
+  return <Page><div className="discover-hero"><div><span className="eyebrow">DISCOVER WITH CONTEXT</span><h1>Find your next <em>great moment.</em></h1><p>Search with natural language. EventSphere learns from what you explore and gets smarter over time.</p></div><div className="discovery-orb"><strong>{history.length}</strong><span>searches<br />remembered</span></div></div><SearchBar key={keyword || 'empty'} initial={keyword || ''} onSearch={(value) => setParams({ keyword: value })} /><div className="discovery-chips"><span>Try</span>{popular.map((item) => <button key={item} onClick={() => setParams({ keyword: item })}>{item}</button>)}</div>{user && history.length > 0 && <aside className="history-strip"><div><span className="eyebrow">FROM YOUR SEARCH HISTORY</span>{history.slice(0, 4).map((item) => <button key={item.id} onClick={() => setParams({ keyword: item.query })}>{item.query}</button>)}</div></aside>}{user && historyError && <ErrorState message={historyError} />}{user && collectionsError && <div><ErrorState message={collectionsError} /><button className="text-action" onClick={refreshCollections}>Retry loading your event lists</button></div>}<Filters params={params} setParams={setParams} />{loadingFirstPage ? <LoadingSpinner /> : <><div className="results-heading"><div><span className="eyebrow">{keyword ? (user ? 'SEMANTIC MATCHES' : 'MATCHING EVENTS') : 'EXPLORE ALL'}</span><h2>{keyword ? `Results for “${keyword}”` : 'Moments happening near you'}</h2></div><span className="event-count">{visibleEvents.length} events found</span></div>{state.error && !loading && <ErrorState message={state.error} />}<EventGrid events={visibleEvents} empty="No close matches yet. Try a broader topic or clear the filters." />{loading && <div className="load-more"><LoadingSpinner /></div>}{(hasMore || retryPage || retrySearch) && <div className="load-more"><button className="button ghost" disabled={loading} onClick={loadMore}>{retrySearch ? 'Retry search' : retryPage ? 'Retry loading events' : 'Load more events'}</button></div>}</>}</Page>
 }
 
 function EventDetails() {
   const { id } = useParams()
   const { user } = useAuth()
+  const {
+    savedEventIds,
+    registeredEventIds,
+    collectionsLoading,
+    collectionsError,
+    refreshCollections,
+    saveEvent,
+    registerInterest,
+  } = useEventCollections()
   const [eventState, setEventState] = useState({ id: null, event: null, error: '' })
   const [activityState, setActivityState] = useState({ id: null, error: '' })
-  const [registeredIds, setRegisteredIds] = useState(() => readEventIds('eventsphere_registered'))
   const [busy, setBusy] = useState(false)
   const event = eventState.id === id ? eventState.event : null
   const error = eventState.id === id ? eventState.error : ''
   const activityError = activityState.id === id ? activityState.error : ''
-  const registered = event && registeredIds.includes(event.id)
+  const saved = event && savedEventIds.has(event.id)
+  const registered = event && registeredEventIds.has(event.id)
   useEffect(() => {
     let active = true
     api.get(`/events/${id}`).then(({ data }) => {
       if (!active) return
       setEventState({ id, event: data, error: '' })
       setActivityState({ id, error: '' })
-      setRegisteredIds(readEventIds('eventsphere_registered'))
       if (user) recordInteraction(data.id, 'VIEW').catch((activityFailure) => { if (active) setActivityState({ id, error: getErrorMessage(activityFailure, 'Unable to record this view.') }) })
     }).catch((requestError) => { if (active) setEventState({ id, event: null, error: getErrorMessage(requestError, 'Event not found.') }) })
     return () => { active = false }
   }, [id, user])
-  const register = async () => {
-    if (!event || registered) return
+  const toggleMembership = async (collection, active) => {
+    if (!event || collectionsLoading || collectionsError) return
     setBusy(true)
     setActivityState({ id, error: '' })
     try {
-      await recordInteraction(event.id, 'REGISTER')
-      const nextIds = [...new Set([...readEventIds('eventsphere_registered'), event.id])]
-      writeEventIds('eventsphere_registered', nextIds)
-      setRegisteredIds(nextIds)
+      if (collection === 'saved') await saveEvent(event, active)
+      else await registerInterest(event, active)
     } catch (requestError) {
       setActivityState({ id, error: getErrorMessage(requestError, 'Unable to record your interest.') })
     } finally { setBusy(false) }
   }
   if (error) return <Page><ErrorState message={error} /></Page>
   if (!event) return <Page><LoadingSpinner /></Page>
-  return <Page><Link className="back" to="/explore">← Back to explore</Link><div className="detail"><span className="eyebrow">{event.category || 'Event'}</span><h1>{event.title}</h1><p className="lead">{event.description}</p><div className="detail-facts"><span>◷ {formatDate(event.start_time)}</span><span>⌖ {event.location || 'Online'}</span><span>Capacity: {event.capacity ?? 'Open'}</span></div>{user ? <button className="button" disabled={busy || registered} onClick={register}>{registered ? 'Interest recorded ✓' : busy ? 'Recording…' : 'Register interest'}</button> : <Link className="button" to="/login">Log in to register interest</Link>}{activityError && <ErrorState message={activityError} />}<div className="detail-copy"><h2>About this event</h2><p>{event.description}</p><div className="tags">{event.tags?.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div></div></div></Page>
+  return <Page><Link className="back" to="/explore">← Back to explore</Link><div className="detail"><span className="eyebrow">{event.category || 'Event'}</span><h1>{event.title}</h1><p className="lead">{event.description}</p><div className="detail-facts"><span>◷ {formatDate(event.start_time)}</span><span>⌖ {event.location || 'Online'}</span><span>Capacity: {event.capacity ?? 'Open'}</span></div>{user ? <div className="detail-actions"><button className="button ghost" disabled={busy || collectionsLoading || Boolean(collectionsError)} aria-pressed={Boolean(saved)} onClick={() => toggleMembership('saved', !saved)}>{saved ? 'Saved ♥' : 'Save event ♡'}</button><button className="button" disabled={busy || collectionsLoading || Boolean(collectionsError)} onClick={() => toggleMembership('registered', !registered)}>{registered ? 'Interested ✓ · Cancel interest' : 'Register interest'}</button></div> : <Link className="button" to="/login">Log in to save or register interest</Link>}{collectionsError && <div><ErrorState message={collectionsError} /><button className="text-action" onClick={refreshCollections}>Retry loading your event lists</button></div>}{activityError && <ErrorState message={activityError} />}<div className="detail-copy"><h2>About this event</h2><p>{event.description}</p><div className="tags">{event.tags?.map((tag) => <span className="tag" key={tag}>{tag}</span>)}</div></div></div></Page>
 }
 
 function AuthForm({ register = false }) {
@@ -302,6 +383,7 @@ function AuthForm({ register = false }) {
 }
 
 function Home() {
+  const { collectionsError, refreshCollections } = useEventCollections()
   const [recommended, setRecommended] = useState([])
   const [upcoming, setUpcoming] = useState([])
   const [recommendationError, setRecommendationError] = useState('')
@@ -322,7 +404,7 @@ function Home() {
     })
     return () => { active = false }
   }, [])
-  return <Page><div className="hero-copy"><div><span className="eyebrow">YOUR EVENT UNIVERSE</span><h1>Good things happen<br /><em>when you show up.</em></h1><p>Discover gatherings shaped around your interests, your city, and what you want to explore next.</p><Link className="button" to="/explore">Explore events →</Link></div><div className="hero-orbit"><span>UP NEXT</span><strong>{upcoming.length}</strong><small>events loaded<br />for you</small></div></div><Section title="Recommended for you" action={recommended.length ? null : 'Choose interests to personalize'}>{loading ? <LoadingSpinner /> : recommendationError ? <ErrorState message={recommendationError} /> : <EventGrid events={recommended} empty="We’re warming up your recommendations. Explore an event or choose interests to get started." />}</Section><Section title="Upcoming events">{loading ? <LoadingSpinner /> : upcomingError ? <ErrorState message={upcomingError} /> : <EventGrid events={upcoming} />}</Section></Page>
+  return <Page><div className="hero-copy"><div><span className="eyebrow">YOUR EVENT UNIVERSE</span><h1>Good things happen<br /><em>when you show up.</em></h1><p>Discover gatherings shaped around your interests, your city, and what you want to explore next.</p><Link className="button" to="/explore">Explore events →</Link></div><div className="hero-orbit"><span>UP NEXT</span><strong>{upcoming.length}</strong><small>events loaded<br />for you</small></div></div>{collectionsError && <div><ErrorState message={collectionsError} /><button className="text-action" onClick={refreshCollections}>Retry loading your event lists</button></div>}<Section title="Recommended for you" action={recommended.length ? null : 'Choose interests to personalize'}>{loading ? <LoadingSpinner /> : recommendationError ? <ErrorState message={recommendationError} /> : <EventGrid events={recommended} empty="We’re warming up your recommendations. Explore an event or choose interests to get started." />}</Section><Section title="Upcoming events">{loading ? <LoadingSpinner /> : upcomingError ? <ErrorState message={upcomingError} /> : <EventGrid events={upcoming} />}</Section></Page>
 }
 function Section({ title, action, children }) { return <section className="section"><div className="section-heading"><h2>{title}</h2>{action && <Link to="/profile">{action} →</Link>}</div>{children}</section> }
 
@@ -527,29 +609,21 @@ function EditEvent() {
   return <Page><div className="panel narrow event-form"><span className="eyebrow">PUBLISHER STUDIO</span><h2>Edit draft</h2>{loading ? <LoadingSpinner /> : error ? <ErrorState message={error} /> : <form onSubmit={save}><EventFields form={form} setForm={setForm} />{error && <ErrorState message={error} />}<button className="button full" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></form>}</div></Page>
 }
 
-function LocalEventList({ storageKey, title, empty }) {
-  const [events, setEvents] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [unavailable, setUnavailable] = useState(0)
-  const [error, setError] = useState('')
-  const load = useCallback(async () => {
-    try {
-      const ids = readEventIds(storageKey)
-      const results = await Promise.all(ids.map((id) => api.get(`/events/${id}`).then(({ data }) => data).catch(() => null)))
-      setEvents(results.filter(Boolean))
-      setUnavailable(results.filter((event) => event === null).length)
-      setError('')
-    } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to load this event list.'))
-    } finally { setLoading(false) }
-  }, [storageKey])
-  useEffect(() => { load() }, [load])
-  return <Page><div className="page-heading"><div><span className="eyebrow">YOUR COLLECTION</span><h1>{title}</h1></div>{storageKey === 'eventsphere_saved' && <p className="muted">Saved events are stored on this device.</p>}</div>{error && <ErrorState message={error} />}{unavailable > 0 && <p className="muted">{unavailable} saved or interested event(s) are no longer available.</p>}{loading ? <LoadingSpinner /> : <EventGrid events={events} empty={empty} onChanged={load} />}</Page>
+function UserEventList({ collection, title, empty }) {
+  const {
+    savedEvents,
+    registeredEvents,
+    collectionsLoading,
+    collectionsError,
+    refreshCollections,
+  } = useEventCollections()
+  const events = collection === 'saved' ? savedEvents : registeredEvents
+  return <Page><div className="page-heading"><div><span className="eyebrow">YOUR COLLECTION</span><h1>{title}</h1></div></div>{collectionsError && <><ErrorState message={collectionsError} /><button className="text-action" onClick={refreshCollections}>Retry</button></>}{collectionsLoading ? <LoadingSpinner /> : <EventGrid events={events} empty={empty} />}</Page>
 }
 
 function Page({ children, narrow = false }) { return <><Navbar /><main className={narrow ? 'page narrow' : 'page'}>{children}</main><footer>EventSphere · Find your people, places, and moments.</footer></> }
 function Landing() { return <Page><div className="landing"><span className="eyebrow">THE WORLD IS FULL OF MOMENTS</span><h1>Meet your next<br /><em>favorite thing.</em></h1><p>EventSphere makes it easier to find meaningful events, communities, and experiences tailored to you.</p><div><Link className="button" to="/explore">Start exploring →</Link><Link className="button ghost" to="/register">Create account</Link></div></div></Page> }
 
 export default function App() {
-  return <BrowserRouter><AuthProvider><Routes><Route path="/" element={<Landing />} /><Route path="/login" element={<AuthForm />} /><Route path="/register" element={<AuthForm register />} /><Route path="/explore" element={<Explore />} /><Route path="/events/:id" element={<EventDetails />} /><Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} /><Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} /><Route path="/saved" element={<ProtectedRoute><LocalEventList storageKey="eventsphere_saved" title="Saved events." empty="Save events from explore to find them here." /></ProtectedRoute>} /><Route path="/registered" element={<ProtectedRoute><LocalEventList storageKey="eventsphere_registered" title="Events you're interested in." empty="Mark interest in an event to find it here." /></ProtectedRoute>} /><Route path="/publisher" element={<ProtectedRoute role="PUBLISHER"><Publisher /></ProtectedRoute>} /><Route path="/publisher/events/:id/edit" element={<ProtectedRoute role="PUBLISHER"><EditEvent /></ProtectedRoute>} /><Route path="/admin" element={<ProtectedRoute role="ADMIN"><Admin /></ProtectedRoute>} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></AuthProvider></BrowserRouter>
+  return <BrowserRouter><AuthProvider><Routes><Route path="/" element={<Landing />} /><Route path="/login" element={<AuthForm />} /><Route path="/register" element={<AuthForm register />} /><Route path="/explore" element={<Explore />} /><Route path="/events/:id" element={<EventDetails />} /><Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} /><Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} /><Route path="/saved" element={<ProtectedRoute><UserEventList collection="saved" title="Saved events." empty="Save events from explore to find them here." /></ProtectedRoute>} /><Route path="/registered" element={<ProtectedRoute><UserEventList collection="registered" title="Events you're interested in." empty="Mark interest in an event to find it here." /></ProtectedRoute>} /><Route path="/publisher" element={<ProtectedRoute role="PUBLISHER"><Publisher /></ProtectedRoute>} /><Route path="/publisher/events/:id/edit" element={<ProtectedRoute role="PUBLISHER"><EditEvent /></ProtectedRoute>} /><Route path="/admin" element={<ProtectedRoute role="ADMIN"><Admin /></ProtectedRoute>} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></AuthProvider></BrowserRouter>
 }

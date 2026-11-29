@@ -145,6 +145,7 @@ async def test_invalid_dates_are_rejected(client: AsyncClient) -> None:
 async def test_listing_filtering_pagination_and_details(client: AsyncClient) -> None:
     email, headers = await create_user(client, "PUBLISHER")
     try:
+        design_category = f"Design-{uuid4().hex[:8]}"
         first = await client.post(
             "/api/events",
             headers=headers,
@@ -153,7 +154,7 @@ async def test_listing_filtering_pagination_and_details(client: AsyncClient) -> 
         second = await client.post(
             "/api/events",
             headers=headers,
-            json=event_payload(title="Design Meetup", category="Design"),
+            json=event_payload(title="Design Meetup", category=design_category),
         )
         await client.post(f"/api/events/{first.json()['id']}/publish", headers=headers)
         await client.post(f"/api/events/{second.json()['id']}/publish", headers=headers)
@@ -163,7 +164,7 @@ async def test_listing_filtering_pagination_and_details(client: AsyncClient) -> 
         assert len(listing.json()) == 1
         assert listing.json()[0]["title"] == "Python Meetup"
 
-        filtered = await client.get("/api/events", params={"category": "Design"})
+        filtered = await client.get("/api/events", params={"category": design_category})
         assert len(filtered.json()) == 1
         assert filtered.json()[0]["title"] == "Design Meetup"
 

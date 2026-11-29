@@ -114,12 +114,11 @@ async def test_recommendations_filter_registered_and_use_interests(client: Async
             json={"name": interest_name, "category": interest_name},
         )
         assert interests.status_code == 201
-        registered = await client.post(
-            "/api/interactions",
+        registered = await client.put(
+            f"/api/users/me/registrations/{first.json()['id']}",
             headers=headers,
-            json={"event_id": first.json()["id"], "interaction_type": "REGISTER"},
         )
-        assert registered.status_code == 201
+        assert registered.status_code == 200
         recommendations = await client.get("/api/recommendations", headers=headers)
         assert recommendations.status_code == 200
         assert all(item["id"] != first.json()["id"] for item in recommendations.json())
@@ -134,6 +133,15 @@ async def test_recommendations_filter_registered_and_use_interests(client: Async
 async def test_no_eligible_events_returns_empty(client: AsyncClient) -> None:
     email, headers = await user(client)
     try:
+        published_events = await client.get("/api/events", params={"page_size": 100})
+        assert published_events.status_code == 200
+        for event in published_events.json():
+            registered = await client.put(
+                f"/api/users/me/registrations/{event['id']}",
+                headers=headers,
+            )
+            assert registered.status_code == 200
+
         response = await client.get("/api/recommendations", headers=headers)
         assert response.status_code == 200
         assert response.json() == []

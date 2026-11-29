@@ -154,13 +154,19 @@ alembic upgrade head
 
 The initial migration should include the `vector` extension and embedding column. If your generated migration does not include the extension, add `op.execute("CREATE EXTENSION IF NOT EXISTS vector")` before creating vector columns.
 
-Migration head is `0005_performance_indexes`. The migration adds:
+The current migration head is `0008_user_event_state`. The migrations add:
 
 - `(status, start_time)` for public schedule filtering
 - category filtering index
 - pg_trgm semantic text search index
 - HNSW cosine index on `events.embedding`
 - interaction lookup indexes
+- user-specific `saved_events` and `event_registrations` tables, each with a
+  unique `(user_id, event_id)` constraint
+
+The new event-state migration is additive and does not migrate browser-local
+IDs or infer current membership from historical `SAVE`/`REGISTER` interactions.
+Run `alembic upgrade head` from the backend directory before starting the API.
 
 The HNSW index is appropriate because recommendation candidate generation uses
 cosine distance and pgvector supports HNSW approximate nearest-neighbor search.
@@ -210,7 +216,18 @@ are applied before weighted ranking.
 `REGISTER`. Repeated short-window view/click/search records are rejected.
 Interaction history is paginated.
 
-## 16. Testing
+## 16. Saved events and registrations
+
+Authenticated users can list saved events with `GET /api/users/me/saved-events`
+and registrations with `GET /api/users/me/registrations`. Use `PUT` and `DELETE`
+on `/api/users/me/saved-events/{event_id}` or
+`/api/users/me/registrations/{event_id}` to change the current state. The user
+identity always comes from the JWT. Repeated saves and registrations are
+idempotent; registration is serialized per event and enforces the optional event
+capacity. Membership tables are authoritative, while `SAVE` and `REGISTER`
+interaction records remain recommendation/behavior history.
+
+## 17. Testing
 
 ```powershell
 cd backend
@@ -242,15 +259,15 @@ restrict `CORS_ORIGINS` to the frontend origin, and provide a high-entropy
 - Embedding generation is currently an application service and should be moved
   to a background worker for high-volume publishing.
 - Recommendation profile caching is process-local and expires after 60 seconds.
-- Saved and registered frontend collections are currently local UI state; a
-  future registration model should provide server-backed collections.
+- Historical `SAVE`/`REGISTER` interactions are not current membership state;
+  browser-local membership IDs are not imported because their user ownership
+  cannot be determined safely.
 
 ## 19. Future improvements
 
 - Refresh-token rotation and token revocation
 - Background embedding jobs and monitoring
 - Redis or shared cache when multiple API workers need shared recommendation cache
-- Server-side registrations/saves and transactional capacity management
 - Full browser E2E tests in CI
 
 ## Current scope
@@ -275,7 +292,7 @@ Implemented:
 - pgvector column
 - Sentence-transformer embedding service
 
-The current migration head is `0004_interactions`. Apply all migrations with:
+The current migration head is `0008_user_event_state`. Apply all migrations with:
 
 ```bash
 alembic upgrade head

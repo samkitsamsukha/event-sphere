@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.event import Event, EventStatus
+from app.models.event_state import EventRegistration
 from app.models.interaction import Interaction, InteractionType
 from app.models.interest import Interest, UserInterest
 from app.models.search_history import SearchHistory
@@ -95,10 +96,7 @@ class RecommendationService:
     async def generate_candidates(
         self, user_id: int, profile_vector: list[float] | None
     ) -> list[Event]:
-        registered = select(Interaction.event_id).where(
-            Interaction.user_id == user_id,
-            Interaction.interaction_type == InteractionType.REGISTER,
-        )
+        registered = select(EventRegistration.event_id).where(EventRegistration.user_id == user_id)
         now = datetime.now(UTC)
         query: Select[tuple[Event]] = select(Event).where(
             Event.status == EventStatus.PUBLISHED,
