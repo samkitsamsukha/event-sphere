@@ -154,7 +154,7 @@ alembic upgrade head
 
 The initial migration should include the `vector` extension and embedding column. If your generated migration does not include the extension, add `op.execute("CREATE EXTENSION IF NOT EXISTS vector")` before creating vector columns.
 
-The current migration head is `0008_user_event_state`. The migrations add:
+The current migration head is `0009_backfill_event_embeddings`. The migrations add:
 
 - `(status, start_time)` for public schedule filtering
 - category filtering index
@@ -163,6 +163,8 @@ The current migration head is `0008_user_event_state`. The migrations add:
 - interaction lookup indexes
 - user-specific `saved_events` and `event_registrations` tables, each with a
   unique `(user_id, event_id)` constraint
+- a data migration (`0009`) that computes embeddings for events created before
+  embeddings were generated on every create and update
 
 The new event-state migration is additive and does not migrate browser-local
 IDs or infer current membership from historical `SAVE`/`REGISTER` interactions.
@@ -171,6 +173,10 @@ Run `alembic upgrade head` from the backend directory before starting the API.
 The HNSW index is appropriate because recommendation candidate generation uses
 cosine distance and pgvector supports HNSW approximate nearest-neighbor search.
 It is intentionally created once in migration code, not per request.
+
+To demonstrate migrations live on a throwaway database, follow
+[`../ALEMBIC_MIGRATION_DEMO.md`](../ALEMBIC_MIGRATION_DEMO.md). Its extra demo
+revisions live in `alembic_demo/` and are loaded only by `alembic_demo.ini`.
 
 ## 10. Running backend
 

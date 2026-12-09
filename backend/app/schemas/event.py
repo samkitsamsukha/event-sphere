@@ -61,3 +61,4 @@ class EventResponse(BaseModel):
     semantic_text: str
     created_at: datetime
     updated_at: datetime
+    registered_count: int | None = None

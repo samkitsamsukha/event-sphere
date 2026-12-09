@@ -1,11 +1,12 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import Select, asc, desc, or_, select
+from sqlalchemy import Select, asc, desc, func, or_, select
 
 from app.api.deps import DbSession, require_event_manager
 from app.models.event import Event, EventStatus
+from app.models.event_state import EventRegistration
 from app.models.user import User
 from app.schemas.event import EventCreate, EventResponse, EventUpdate
 from app.services.event_semantics import update_event_semantic_text
@@ -55,6 +56,7 @@ async def list_events(
     location: str | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
+    upcoming: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort_by: str = Query(default="start_time", pattern="^(start_time|created_at|title)$"),
@@ -78,6 +80,8 @@ async def list_events(
         query = query.where(Event.start_time >= start_date)
     if end_date:
         query = query.where(Event.start_time <= end_date)
+    if upcoming:
+        query = query.where(Event.end_time >= datetime.now(UTC))
 
     sort_column = {
         "start_time": Event.start_time,
@@ -105,11 +109,18 @@ async def list_my_events(
 
 
 @router.get("/{event_id}", response_model=EventResponse)
-async def get_event(event_id: int, db: DbSession) -> Event:
+async def get_event(event_id: int, db: DbSession) -> EventResponse:
     event = await db.get(Event, event_id)
     if event is None or event.status != EventStatus.PUBLISHED:
         raise HTTPException(status_code=404, detail="Event not found")
-    return event
+    registered_count = await db.scalar(
+        select(func.count())
+        .select_from(EventRegistration)
+        .where(EventRegistration.event_id == event_id)
+    )
+    return EventResponse.model_validate(event).model_copy(
+        update={"registered_count": registered_count or 0}
+    )
 
 
 @router.put("/{event_id}", response_model=EventResponse)

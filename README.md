@@ -139,10 +139,21 @@ These are intentionally predictable demo credentials. Never use them in a
 shared, public, or production environment. The seed command is idempotent and
 can be run again to restore the demo events.
 
+The login page can show one-click buttons that fill in these accounts. They
+appear automatically with `npm run dev`. For the Docker build, add
+`VITE_SHOW_DEMO_ACCOUNTS=true` to `.env` and rebuild the frontend with
+`docker compose up --build -d frontend`. Leave it unset for any shared deployment.
+
 Sign in at http://localhost/login. The admin panel is at
 http://localhost/admin and is visible in the navigation only for the admin
 account. Public event pages are available from Explore and use routes such as
 `/events/1` after the seed data has loaded.
+
+## Demonstrating database migrations
+
+[`ALEMBIC_MIGRATION_DEMO.md`](ALEMBIC_MIGRATION_DEMO.md) is a step-by-step
+presenter guide for showing Alembic migrations live, using a throwaway database
+that leaves application data untouched.
 
 ## Common Docker commands
 
