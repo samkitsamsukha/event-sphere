@@ -4,12 +4,13 @@ import { ErrorState, Page } from '../components'
 import { getErrorMessage } from '../eventUtils'
 import { useAuth, usePageTitle, useToast } from '../hooks'
 
-// Accounts created by backend/scripts/seed_demo.py. Shown in development, or when
-// the frontend is built with VITE_SHOW_DEMO_ACCOUNTS=true, to make demos quick.
+// Optional convenience buttons for locally seeded demo accounts. Only email
+// addresses are bundled; passwords come from the local environment and are
+// never committed to source control.
 const DEMO_ACCOUNTS = [
-  { label: 'Explorer', email: 'demo@eventsphere.example.com', password: 'Demo12345!' },
-  { label: 'Publisher', email: 'publisher@eventsphere.example.com', password: 'Publisher12345!' },
-  { label: 'Admin', email: 'admin@eventsphere.example.com', password: 'Admin12345!' },
+  { label: 'Explorer', email: 'demo@eventsphere.example.com' },
+  { label: 'Publisher', email: 'publisher@eventsphere.example.com' },
+  { label: 'Admin', email: 'admin@eventsphere.example.com' },
 ]
 const SHOW_DEMO_ACCOUNTS = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true'
 
@@ -70,8 +71,8 @@ export default function AuthForm({ register = false }) {
       </form>
       {!register && SHOW_DEMO_ACCOUNTS && <div className="demo-accounts">
         <span className="eyebrow">DEMO ACCOUNTS</span>
-        <div>{DEMO_ACCOUNTS.map((account) => <button type="button" key={account.email} onClick={() => setForm((current) => ({ ...current, email: account.email, password: account.password }))}>{account.label}</button>)}</div>
-        <small className="hint">Fills the form with an account from the seed script.</small>
+        <div>{DEMO_ACCOUNTS.map((account) => <button type="button" key={account.email} onClick={() => setForm((current) => ({ ...current, email: account.email }))}>{account.label}</button>)}</div>
+        <small className="hint">Fills the email address. Enter the demo password from your local environment.</small>
       </div>}
       <p className="auth-switch">{register ? 'Already a member?' : 'New to EventSphere?'} <Link to={register ? '/login' : '/register'} state={location.state}>{register ? 'Log in' : 'Create an account'}</Link></p>
     </div>

@@ -63,6 +63,10 @@ VITE_API_URL=http://localhost:8000/api
 
 `JWT_SECRET_KEY` must contain at least 32 characters. `CORS_ORIGINS` is a
 comma-separated allowlist; wildcard origins such as `*` are not accepted.
+`ENVIRONMENT=development` enables local-only CORS fallbacks, Swagger docs, and
+the recommendation debug endpoint. When `ENVIRONMENT=production`, the backend
+rejects localhost CORS origins and placeholder JWT secrets, disables the docs,
+and refuses to run the demo seed script.
 
 ### 3. Build and start all services
 
@@ -119,30 +123,47 @@ Open the application in a browser:
 Register an account from the frontend to begin exploring events. Publisher
 features are available to accounts with the publisher role.
 
-### 5. Load demo accounts and event data
+### 5. Load demo accounts and event data (optional, development only)
 
-After the backend container is healthy, run the repeatable seed script:
+Demo seeding is explicitly opt-in and refuses to run when
+`ENVIRONMENT=production`. Set the following values in your root `.env`:
+
+```dotenv
+ENVIRONMENT=development
+ALLOW_DEMO_SEED=true
+DEMO_ADMIN_PASSWORD=choose-a-local-demo-password
+DEMO_CUSTOMER_PASSWORD=choose-a-local-demo-password
+DEMO_PUBLISHER_PASSWORD=choose-a-local-demo-password
+```
+
+Then rebuild the backend container so it receives the values, and run the
+repeatable seed script:
 
 ```powershell
+docker compose up --build -d backend
 docker compose exec backend python scripts/seed_demo.py
 ```
 
-This creates six published events and these local-only demo accounts:
+This creates six published events and three local-only demo accounts:
 
-| Account | Email | Password | Use |
-| --- | --- | --- | --- |
-| Admin | `admin@eventsphere.example.com` | `Admin12345!` | Open `/admin` to create, publish, cancel, and delete events |
-| Explorer | `demo@eventsphere.example.com` | `Demo12345!` | Test customer discovery, recommendations, saves, and registration |
-| Publisher | `publisher@eventsphere.example.com` | `Publisher12345!` | Test the publisher event studio |
+| Account | Email | Use |
+| --- | --- | --- |
+| Admin | `admin@eventsphere.example.com` | Open `/admin` to create, publish, cancel, and delete events |
+| Explorer | `demo@eventsphere.example.com` | Test customer discovery, recommendations, saves, and registration |
+| Publisher | `publisher@eventsphere.example.com` | Test the publisher event studio |
 
-These are intentionally predictable demo credentials. Never use them in a
-shared, public, or production environment. The seed command is idempotent and
-can be run again to restore the demo events.
+Passwords are read from the environment and are never printed or committed.
+Rerunning the script never resets an existing account's password or role. The
+demo scripts are mounted read-only into the local container; they are **not**
+included in the production image. Never enable demo seeding in a shared or
+production environment.
 
-The login page can show one-click buttons that fill in these accounts. They
-appear automatically with `npm run dev`. For the Docker build, add
-`VITE_SHOW_DEMO_ACCOUNTS=true` to `.env` and rebuild the frontend with
-`docker compose up --build -d frontend`. Leave it unset for any shared deployment.
+The login page can show one-click buttons that fill in the demo email
+addresses. They appear automatically with `npm run dev`. For the Docker build,
+add `VITE_SHOW_DEMO_ACCOUNTS=true` to `.env` and rebuild the frontend with
+`docker compose up --build -d frontend`. The buttons only fill the email; enter
+the password from your local `.env`. Leave the flag unset for any shared
+deployment.
 
 Sign in at http://localhost/login. The admin panel is at
 http://localhost/admin and is visible in the navigation only for the admin
@@ -202,6 +223,11 @@ The root `.env` file is read by Docker Compose. The root
 | `JWT_SECRET_KEY` | Yes | None | Secret used to sign access tokens; minimum 32 characters |
 | `CORS_ORIGINS` | No | `http://localhost` | Allowed browser origins, comma-separated |
 | `VITE_API_URL` | No | `http://localhost:8000/api` | API URL compiled into the frontend image |
+| `ENVIRONMENT` | No | `development` | Set to `production` for deployments; enables production validation |
+| `ALLOW_DEMO_SEED` | No | `false` | Must be `true` to run the local demo seed script |
+| `DEMO_ADMIN_PASSWORD` | Demo only | None | Admin password for the local seed script |
+| `DEMO_CUSTOMER_PASSWORD` | Demo only | None | Explorer password for the local seed script |
+| `DEMO_PUBLISHER_PASSWORD` | Demo only | None | Publisher password for the local seed script |
 
 `VITE_API_URL` is a build-time frontend setting. If it changes, rebuild the
 frontend image:
@@ -362,7 +388,9 @@ docker-compose.yml
 ## Production notes
 
 The root Compose setup is suitable for local development and demonstrations.
-For production, use deployment-specific secrets, a managed PostgreSQL/pgvector
-service where appropriate, HTTPS at a reverse proxy, restricted CORS origins,
-and a high-entropy JWT secret supplied by a secret manager. Do not expose the
-database publicly or use the placeholder values from `.env.example`.
+For production on Render and Vercel, follow [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+At minimum: use deployment-specific secrets, a managed PostgreSQL/pgvector
+service, HTTPS everywhere, exact `CORS_ORIGINS`, and a high-entropy
+`JWT_SECRET_KEY` supplied by the platform's secret store. Set
+`ENVIRONMENT=production`, do not expose the database publicly, and never use
+the placeholder values from `.env.example` or enable demo seeding.

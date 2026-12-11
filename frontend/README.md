@@ -13,9 +13,14 @@ npm install
 npm run dev
 ```
 
-The app uses `http://127.0.0.1:8000/api` by default. To point it at another
-backend, create a `.env` file from `.env.example` and set `VITE_API_URL` to a
-browser-accessible API URL.
+The app uses `http://127.0.0.1:8000/api` by default in development. To point it
+at another backend, create a `.env` file from `.env.example` and set
+`VITE_API_URL` to a browser-accessible API URL.
+
+Production builds require `VITE_API_URL`; if it is missing, the app fails with a
+clear runtime error instead of silently calling localhost. Demo account buttons
+are development-only and `VITE_SHOW_DEMO_ACCOUNTS` defaults to `false`. For
+Vercel deployment, see [`../DEPLOYMENT.md`](../DEPLOYMENT.md).
 
 ## Checks
 

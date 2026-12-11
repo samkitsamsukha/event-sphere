@@ -23,11 +23,17 @@ from app.core.logging import configure_logging
 from app.db.session import engine
 
 configure_logging()
-app = FastAPI(title="EventSphere API", version="0.1.0")
+is_development = settings.environment.lower() in {"development", "dev", "test"}
+app = FastAPI(
+    title="EventSphere API",
+    version="0.1.0",
+    docs_url="/docs" if is_development else None,
+    redoc_url="/redoc" if is_development else None,
+    openapi_url="/openapi.json" if is_development else None,
+)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
-is_development = settings.environment.lower() in {"development", "dev", "test"}
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],

@@ -12,7 +12,8 @@ RUN python -m pip install --upgrade pip && \
 COPY alembic.ini .
 COPY alembic ./alembic
 COPY app ./app
-COPY scripts ./scripts
 
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Demo scripts are intentionally not copied into the image. In local Docker
+# development the root compose file mounts backend/scripts read-only instead.
+CMD ["sh", "-c", "if [ \"${RUN_MIGRATIONS:-true}\" = \"true\" ]; then alembic upgrade head; fi; exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]

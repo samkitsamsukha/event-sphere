@@ -80,7 +80,7 @@ flowchart LR
 - React, Vite, Tailwind CSS, React Router
 - FastAPI, Pydantic Settings, PyJWT, pwdlib/Argon2
 - SQLAlchemy async, asyncpg, PostgreSQL, Alembic
-- pgvector and Sentence Transformers
+- pgvector with deterministic SHA-256 token-hashing embeddings
 
 ## 4. Repository structure
 
@@ -123,7 +123,16 @@ In development, CORS additionally allows HTTP(S) origins on `localhost` and
 `127.0.0.1` with any port, so Vite's fallback ports work. Production uses only
 the configured `CORS_ORIGINS`.
 
-Frontend uses `VITE_API_URL`, documented in `frontend/.env.example`.
+Set `ENVIRONMENT=production` in deployments (this is also the application
+default when the variable is missing). In that mode the backend rejects
+localhost/loopback CORS origins and placeholder JWT secrets at startup, disables
+Swagger/ReDoc/OpenAPI, and the demo seed script refuses to run. Local example
+files and the root Docker Compose setup set `ENVIRONMENT=development`. Connection pool
+sizes can be tuned with `DB_POOL_SIZE` (default 10) and `DB_MAX_OVERFLOW`
+(default 20); lower them for small managed PostgreSQL plans.
+
+Frontend uses `VITE_API_URL`, documented in `frontend/.env.example`. Production
+builds require it; local development alone keeps the loopback fallback.
 
 ## 7. Docker setup
 
@@ -216,6 +225,13 @@ preference vector. pgvector generates candidates, then category/interest,
 behavior, popularity, recency, future-date, status, and registration filters
 are applied before weighted ranking.
 
+Event and query embeddings are produced by `app/services/embeddings.py`, which
+lowercases text, tokenizes alphanumeric terms, hashes each term with SHA-256,
+maps signed token contributions into a 384-dimensional vector, and normalizes
+it. This is deterministic, CPU-only, and calls no pretrained model or external
+API. Event create/update assigns the generated vector to `Event.embedding` via
+`app/services/event_semantics.py`, and migration `0009` backfills older rows.
+
 ## 15. Interaction tracking
 
 `POST /api/interactions` accepts `VIEW`, `CLICK`, `SEARCH`, `LIKE`, `SAVE`, and
@@ -253,10 +269,18 @@ should be run against both services.
 
 ## 17. Deployment
 
-Build and run the root Docker Compose stack with a deployment-specific `.env`.
-Use a managed PostgreSQL/pgvector service, terminate TLS at a reverse proxy,
-restrict `CORS_ORIGINS` to the frontend origin, and provide a high-entropy
-`JWT_SECRET_KEY` through a secret manager.
+See [`../DEPLOYMENT.md`](../DEPLOYMENT.md) for Render, Vercel, and managed
+PostgreSQL/pgvector steps.
+
+The container runs `alembic upgrade head` before Uvicorn by default. For
+multi-instance deployments, set `RUN_MIGRATIONS=false` and run migrations once
+per release (for example a Render pre-deploy command or a one-off job):
+
+```bash
+alembic upgrade head
+```
+
+The container binds to `${PORT:-8000}`. Render supplies `PORT` automatically.
 
 ## 18. Known limitations
 
@@ -296,9 +320,9 @@ Implemented:
 - SQLAlchemy async database access
 - Alembic migrations
 - pgvector column
-- Sentence-transformer embedding service
+- Deterministic SHA-256 token-hashing embedding service (384 dimensions, no ML model or download)
 
-The current migration head is `0008_user_event_state`. Apply all migrations with:
+The current migration head is `0009_backfill_event_embeddings`. Apply all migrations with:
 
 ```bash
 alembic upgrade head

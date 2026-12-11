@@ -20,8 +20,17 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-eventsphere}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-eventsphere}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
-      ENVIRONMENT: production
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      # Demo data is opt-in and is refused when ENVIRONMENT=production.
+      ALLOW_DEMO_SEED: ${ALLOW_DEMO_SEED:-false}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_CUSTOMER_PASSWORD: ${DEMO_CUSTOMER_PASSWORD:-}
+      DEMO_PUBLISHER_PASSWORD: ${DEMO_PUBLISHER_PASSWORD:-}
+    volumes:
+      # Local-only access to demo scripts without baking them into the image.
+      - ./backend/scripts:/app/scripts:ro
     depends_on:
       db:
         condition: service_healthy

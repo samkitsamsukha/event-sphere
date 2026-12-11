@@ -1,0 +1,23 @@
+node_modules
+dist
+dist-ssr
+coverage
+.vite
+
+# Never bake environment files or local secrets into an image
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# Local tooling and VCS metadata
+.git
+.gitignore
+.vercel
+*.log
+.DS_Store

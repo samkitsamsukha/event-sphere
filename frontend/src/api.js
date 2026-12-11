@@ -1,6 +1,15 @@
 import axios from 'axios'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api'
+// VITE_API_URL is compiled into the bundle at build time. Local development
+// keeps a loopback fallback; production builds fail loudly instead of silently
+// calling localhost.
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim()
+const API_URL = configuredApiUrl || (import.meta.env.DEV ? 'http://127.0.0.1:8000/api' : '')
+if (!API_URL) {
+  throw new Error(
+    'VITE_API_URL is required for production builds. Set it in the deployment environment and rebuild.',
+  )
+}
 const TOKEN_KEY = 'eventsphere_access_token'
 
 export const api = axios.create({ baseURL: API_URL, timeout: 20_000 })

@@ -105,10 +105,12 @@ async def create_db() -> None:
             print(paint(f"Created empty demo database '{url.database}'.", "32"))
     finally:
         await admin.close()
-    rendered = url.render_as_string(hide_password=False)
-    print("\nPoint Alembic at it in this terminal before running any alembic command:\n")
-    print("  PowerShell:  " + paint(f'$env:DATABASE_URL = "{rendered}"', "1;36"))
-    print("  bash/zsh:    " + paint(f"export DATABASE_URL='{rendered}'", "1;36"))
+    rendered = url.render_as_string(hide_password=True)
+    print("\nDemo database created. Point Alembic at it in this terminal before running any alembic command.")
+    print("Reuse the credentials from your current DATABASE_URL and change only the database name:")
+    print(f"  demo database: {url.database}")
+    print(f"  URL shape:     {rendered}")
+    print("The real password is read from your environment and is never printed.")
 
 
 async def drop_db() -> None:
